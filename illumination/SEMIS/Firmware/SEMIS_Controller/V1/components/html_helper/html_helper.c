@@ -1,5 +1,7 @@
 #include "html_helper.h"
 #include "esp_crt_bundle.h"
+#include "esp_random.h"
+#include <stdint.h>
 
 SemaphoreHandle_t xHeartbeatSemaphore = NULL;
 SemaphoreHandle_t xInfluxSemaphore = NULL;
@@ -573,6 +575,19 @@ void send_to_influx(float temperature, float voltage, float current, float set_i
     esp_http_client_cleanup(client);
 }
 
+// TODO: remove once a real temperature sensor is wired up.
+// Dummy temperature: random walk around 25 °C (±0.5 °C per sample, clamped to 22–30 °C)
+// so the Influx graph shows a visibly varying line instead of a flat constant.
+static float get_dummy_temperature(void)
+{
+    static float temperature = 25.0f;
+    float step = ((float)esp_random() / (float)UINT32_MAX - 0.5f) * 1.0f; // [-0.5, +0.5]
+    temperature += step;
+    if (temperature < 22.0f) temperature = 22.0f;
+    if (temperature > 30.0f) temperature = 30.0f;
+    return temperature;
+}
+
 void influxdb_task(void *pvParameters)
 {
     if (xSemaphoreTake(xInfluxSemaphore, portMAX_DELAY) == pdTRUE) {
@@ -583,7 +598,7 @@ void influxdb_task(void *pvParameters)
             printf("Trigger received! Performing task...\n");
 
             // TODO: replace temperature, voltage, current and measured_light_intensity with actual sensor readings
-            send_to_influx(25.0, 0.0, 0.0, set_light_intensity, 100.0);
+            send_to_influx(get_dummy_temperature(), 0.0, 0.0, set_light_intensity, 100.0);
 
             // wait 1 minute
             vTaskDelay(pdMS_TO_TICKS(60000));

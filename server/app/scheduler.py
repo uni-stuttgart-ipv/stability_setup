@@ -18,8 +18,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import AsyncSessionLocal
 from app.devices import send_intensity
+from app.event_log import append_log
 from app.models import Experiment, ExperimentStatus, ScheduleEvent
-from app.timeutils import to_utc_naive, utc_now_naive
+from app.timeutils import utc_now_naive
 
 # A failed event is retried this many times, 30s apart, before the whole experiment
 # is auto-paused and flagged for admin attention.
@@ -67,6 +68,7 @@ async def _pause_for_admin(db: AsyncSession, experiment_id: str, reason: str) ->
     experiment.status = ExperimentStatus.PAUSED
     experiment.needs_admin = True
     experiment.failure_reason = reason
+    append_log(db, experiment_id, "EXPERIMENT_AUTO_PAUSED", details={"reason": reason})
     await db.commit()
 
     unregister_events(still_pending)
@@ -94,12 +96,22 @@ async def execute_event(event_id: int) -> None:
             await send_intensity(event.device_id, ch0=intensity, ch1=intensity)
             event.status = "SUCCESS"
             event.executed_at = utc_now_naive()
+            append_log(db, event.experiment_id, "EVENT_EXECUTED", event_id=event.id, details={
+                "set_intensity_percent": intensity,
+            })
             await db.commit()
             return
         except Exception as exc:
             error_message = str(exc)
 
-        if event.attempt_count < MAX_RETRIES:
+        will_retry = event.attempt_count < MAX_RETRIES
+        append_log(db, event.experiment_id, "EVENT_FAILED", event_id=event.id, details={
+            "attempt_count": event.attempt_count,
+            "error": error_message,
+            "will_retry": will_retry,
+        })
+
+        if will_retry:
             # Leave it PENDING so execute_event's guard above still lets it run
             # again when the retry job fires.
             event.status = "PENDING"
@@ -118,15 +130,18 @@ async def execute_event(event_id: int) -> None:
 
 # register all the events belonging to an experiment with the scheduler, so they fire at their scheduled time. Only PENDING events are registered; any already-executed or failed events are ignored , registering happens once an experiment is activated, and unregistering happens when an experiment is paused or deactivated
 def register_events(events: list[ScheduleEvent]) -> None:
-    """Hand already-persisted PENDING events to the live scheduler so they fire at their time."""
+    """Hand already-persisted PENDING events to the live scheduler so they fire at
+    their effective_scheduled_at time (scheduled_at shifted forward by however long
+    the experiment has spent paused). An event due now or already in the past (a "run
+    now" experiment's first action, or residual clock drift right after a resume) is
+    clamped to fire immediately instead of being silently dropped."""
     now = utc_now_naive()
     for event in events:
-        if event.scheduled_at <= now:
-            continue
+        run_date = max(event.effective_scheduled_at, now)
         scheduler.add_job(
             execute_event,
             trigger="date",
-            run_date=event.scheduled_at,
+            run_date=run_date,
             args=[event.id],
             id=_job_id(event.id),
             replace_existing=True,
@@ -148,15 +163,18 @@ def _completion_job_id(experiment_id: str) -> str:
 
 def register_completion(experiment_id: str, end_time: datetime) -> None:
     """Schedule the end-of-experiment shutdown sequence to run when the experiment's
-    end_time arrives. Safe to call every time an experiment is (re)activated --
-    replace_existing=True makes repeated registration at the same end_time a no-op."""
-    end_time = to_utc_naive(end_time)
-    if end_time <= utc_now_naive():
-        return
+    end_time arrives. end_time must already be naive UTC (e.g. Experiment.
+    effective_end_time) -- NOT re-normalized via to_utc_naive() here, since that
+    treats a naive input as local Europe/Berlin time and would wrongly shift an
+    already-UTC value by the local UTC offset. Safe to call every time an experiment
+    is (re)activated -- replace_existing=True makes repeated registration at the same
+    end_time a no-op. An end_time already due (e.g. a very short "run now" procedure)
+    is clamped to fire immediately rather than being silently skipped."""
+    run_date = max(end_time, utc_now_naive())
     scheduler.add_job(
         complete_experiment,
         trigger="date",
-        run_date=end_time,
+        run_date=run_date,
         args=[experiment_id],
         id=_completion_job_id(experiment_id),
         replace_existing=True,
@@ -204,6 +222,7 @@ async def complete_experiment(experiment_id: str) -> None:
             experiment.failure_reason = (
                 f"End-of-experiment shutdown failed to get a confirmation from the device: {exc}"
             )
+            append_log(db, experiment_id, "EXPERIMENT_AUTO_PAUSED", details={"reason": experiment.failure_reason})
             await db.commit()
             return
 
@@ -213,4 +232,5 @@ async def complete_experiment(experiment_id: str) -> None:
         for event in still_pending:
             event.status = "CANCELLED"
         experiment.status = ExperimentStatus.COMPLETED
+        append_log(db, experiment_id, "EXPERIMENT_COMPLETED")
         await db.commit()

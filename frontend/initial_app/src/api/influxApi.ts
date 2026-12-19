@@ -21,6 +21,7 @@ export interface LiveReading {
   measuredLightIntensity?: number
   voltage?: number
   current?: number
+  setLightIntensity?: number
 }
 
 export function mapValuesToReading(values: InfluxValues): LiveReading {
@@ -29,6 +30,7 @@ export function mapValuesToReading(values: InfluxValues): LiveReading {
     measuredLightIntensity: values.measured_light_intensity ?? values.light,
     voltage: values.voltage,
     current: values.current,
+    setLightIntensity: values.set_light_intensity,
   }
 }
 

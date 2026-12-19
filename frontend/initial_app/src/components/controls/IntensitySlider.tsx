@@ -1,16 +1,18 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 interface IntensitySliderProps {
   value: number
   onChange: (value: number) => void
   disabled?: boolean
+  /** Rendered at the end of the slider/number row, e.g. a "Set Intensity" button. */
+  trailing?: ReactNode
 }
 
 function clamp(value: number): number {
   return Math.min(100, Math.max(0, Math.round(value)))
 }
 
-function IntensitySlider({ value, onChange, disabled }: IntensitySliderProps) {
+function IntensitySlider({ value, onChange, disabled, trailing }: IntensitySliderProps) {
   const [inputText, setInputText] = useState(String(value))
 
   useEffect(() => {
@@ -27,12 +29,12 @@ function IntensitySlider({ value, onChange, disabled }: IntensitySliderProps) {
   }
 
   return (
-    <div className="flex max-w-[420px] flex-col gap-2">
+    <div className="flex w-full max-w-[480px] flex-col gap-2">
       <label htmlFor="light-intensity" className="text-[0.95rem]">
         Light Intensity
       </label>
-      <div className="flex items-center gap-[0.8rem]">
-        <div className="flex min-w-0 flex-1 flex-col gap-[0.3rem]">
+      <div className="flex flex-wrap items-center gap-[0.8rem]">
+        <div className="flex min-w-[160px] flex-1 flex-col gap-[0.3rem]">
           <input
             id="light-intensity"
             type="range"
@@ -63,6 +65,7 @@ function IntensitySlider({ value, onChange, disabled }: IntensitySliderProps) {
           />
           <span className="text-[0.85rem] text-text-muted">%</span>
         </div>
+        {trailing}
       </div>
     </div>
   )

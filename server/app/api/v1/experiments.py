@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
@@ -7,29 +7,59 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.devices import send_intensity
-from app.models import Experiment, ExperimentStatus, ScheduleEvent
+from app.event_log import append_log
+from app.models import Experiment, ExperimentStatus, Procedure, ScheduleEvent
 from app.scheduler import register_completion, register_events, unregister_completion, unregister_events
-from app.scheduling import compile_schedule, save_schedule_events
+from app.scheduling import compile_schedule, save_schedule_events, total_duration_hours
 from app.schemas import ExperimentCreate, ExperimentOut
+from app.timeutils import to_utc_naive, utc_now_naive
 
 router = APIRouter(prefix="/experiments", tags=["experiments"])
 
 
 @router.post("", response_model=ExperimentOut, status_code=201)
 async def create_experiment(payload: ExperimentCreate, db: AsyncSession = Depends(get_db)):
+    procedure = await db.get(Procedure, payload.procedure_id)
+    if procedure is None:
+        raise HTTPException(status_code=404, detail=f"Procedure '{payload.procedure_id}' not found")
+
+    # end_time is derived, not client-supplied: the client only has a procedure_id,
+    # not the procedure's own blocks, so it can't compute this itself.
+    total_hours = total_duration_hours(procedure.procedure_json)
+    if total_hours <= 0:
+        raise HTTPException(status_code=422, detail="Procedure has no actions with a duration greater than zero")
+    end_time = payload.start_time + timedelta(hours=total_hours)
+
+    experiment_json = payload.model_dump(mode="json", exclude={"procedure_id"})
+    experiment_json["end_time"] = end_time.isoformat()
+
     experiment = Experiment(
         experiment_id=uuid.uuid4().hex,
-        experiment_json=payload.model_dump(mode="json"),
+        experiment_json=experiment_json,
+        procedure_id=procedure.procedure_id,
+        # Frozen snapshot: later edits to the procedure must never change this
+        # experiment's already-compiled schedule.
+        procedure_json=procedure.procedure_json,
         status=ExperimentStatus.INACTIVE,
+        # Starts equal to end_time (normalized to naive UTC, same as scheduled_at);
+        # shifts forward on resume by paused_seconds, same as each event's
+        # effective_scheduled_at.
+        effective_end_time=to_utc_naive(end_time),
     )
     db.add(experiment)
 
-    # Compile the blocks into concrete, timestamped events and persist them, but do
-    # NOT hand them to the live scheduler yet — the experiment is still INACTIVE, and
-    # only an explicit /activate call should ever cause real hardware commands to fire.
-    events_data = compile_schedule(payload.model_dump(), payload.device_id, payload.start_time)
+    # Compile the procedure's blocks into concrete, timestamped events and persist
+    # them, but do NOT hand them to the live scheduler yet — the experiment is still
+    # INACTIVE, and only an explicit /activate call should ever cause real hardware
+    # commands to fire.
+    events_data = compile_schedule(procedure.procedure_json, payload.device_id, payload.start_time)
     await save_schedule_events(db, experiment.experiment_id, events_data)
 
+    append_log(db, experiment.experiment_id, "EXPERIMENT_CREATED", details={
+        "procedure_id": procedure.procedure_id,
+        "device_id": payload.device_id,
+        "start_time": payload.start_time.isoformat(),
+    })
     await db.commit()
     await db.refresh(experiment)
     return experiment
@@ -76,12 +106,30 @@ async def activate_experiment(experiment_id: str, db: AsyncSession = Depends(get
     # looked into any prior auto-pause, so clear that signal.
     experiment.needs_admin = False
     experiment.failure_reason = None
+
+    # Resuming from a real pause: shift every still-pending event's
+    # effective_scheduled_at (and the experiment's effective_end_time) forward by
+    # however long this pause lasted, so the remaining schedule picks up where it
+    # left off instead of firing as a burst of now-overdue events.
+    if experiment.paused_at is not None:
+        pause_duration = utc_now_naive() - experiment.paused_at
+        experiment.paused_seconds += pause_duration.total_seconds()
+        experiment.effective_end_time += pause_duration
+        for event in events:
+            event.effective_scheduled_at += pause_duration
+        experiment.paused_at = None
+        append_log(db, experiment_id, "EXPERIMENT_RESUMED", details={
+            "pause_duration_seconds": pause_duration.total_seconds(),
+            "paused_seconds_total": experiment.paused_seconds,
+        })
+    else:
+        append_log(db, experiment_id, "EXPERIMENT_ACTIVATED")
+
     await db.commit()
     await db.refresh(experiment)
 
     register_events(events)
-    end_time = datetime.fromisoformat(experiment.experiment_json["end_time"])
-    register_completion(experiment.experiment_id, end_time)
+    register_completion(experiment.experiment_id, experiment.effective_end_time)
     return experiment
 
 
@@ -98,6 +146,8 @@ async def pause_experiment(experiment_id: str, db: AsyncSession = Depends(get_db
 
     events = await _pending_events(db, experiment_id)
     experiment.status = ExperimentStatus.PAUSED
+    experiment.paused_at = utc_now_naive()
+    append_log(db, experiment_id, "EXPERIMENT_PAUSED")
     await db.commit()
     await db.refresh(experiment)
 
@@ -139,6 +189,7 @@ async def stop_experiment(experiment_id: str, db: AsyncSession = Depends(get_db)
         experiment.status = ExperimentStatus.PAUSED
         experiment.needs_admin = True
         experiment.failure_reason = f"Stop command failed to get a confirmation from the device: {exc}"
+        append_log(db, experiment_id, "EXPERIMENT_AUTO_PAUSED", details={"reason": experiment.failure_reason})
         await db.commit()
         await db.refresh(experiment)
         return experiment
@@ -147,6 +198,7 @@ async def stop_experiment(experiment_id: str, db: AsyncSession = Depends(get_db)
     for event in events:
         event.status = "CANCELLED"
     experiment.status = ExperimentStatus.STOPPED
+    append_log(db, experiment_id, "EXPERIMENT_STOPPED")
     await db.commit()
     await db.refresh(experiment)
     return experiment

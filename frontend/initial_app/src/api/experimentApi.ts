@@ -1,7 +1,7 @@
 import apiClient from './client'
-import type { Experiment, ExperimentPayload } from '../types'
+import type { Experiment, ExperimentCreatePayload } from '../types'
 
-export async function createExperiment(payload: ExperimentPayload): Promise<Experiment> {
+export async function createExperiment(payload: ExperimentCreatePayload): Promise<Experiment> {
   const response = await apiClient.post<Experiment>('/api/v1/experiments', payload)
   return response.data
 }

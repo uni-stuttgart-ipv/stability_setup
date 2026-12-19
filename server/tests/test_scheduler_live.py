@@ -142,13 +142,9 @@ def test_scheduler_fires_events_in_order():
             _api(base_url, "POST", "/register", {"device_id": device_id, "ip": "127.0.0.1"})
             _api(base_url, "POST", "/heartbeat", {"device_id": device_id, "ip": f"127.0.0.1:{device_port}"})
 
-            start = datetime.now(timezone.utc) + timedelta(seconds=buffer_seconds)
-            end = start + timedelta(hours=1)
-            payload = {
-                "name": f"scheduler live test {device_id}",
-                "device_id": device_id,
-                "start_time": start.isoformat(),
-                "end_time": end.isoformat(),
+            print("Creating procedure...")
+            procedure = _api(base_url, "POST", "/api/v1/procedures", {
+                "name": f"scheduler live test procedure {device_id}",
                 "blocks": [{
                     "repeat": 1,
                     "actions": [
@@ -156,6 +152,14 @@ def test_scheduler_fires_events_in_order():
                         for v in intensities
                     ],
                 }],
+            })
+
+            start = datetime.now(timezone.utc) + timedelta(seconds=buffer_seconds)
+            payload = {
+                "name": f"scheduler live test {device_id}",
+                "device_id": device_id,
+                "start_time": start.isoformat(),
+                "procedure_id": procedure["procedure_id"],
             }
 
             print(f"Creating experiment with {len(intensities)} actions, first fires in {buffer_seconds}s...")
@@ -168,32 +172,42 @@ def test_scheduler_fires_events_in_order():
             experiment = _api(base_url, "POST", f"/api/v1/experiments/{experiment_id}/activate")
             assert experiment["status"] == "ACTIVE"
 
-            expected = len(intensities)
-            deadline = time.monotonic() + buffer_seconds + expected * gap_seconds + 15
-            print(f"Waiting up to {deadline - time.monotonic():.0f}s for {expected} commands to fire...")
-            while time.monotonic() < deadline and len(_FakeDeviceHandler.calls) < expected:
+            # end_time is now derived server-side from the procedure's total duration,
+            # so it lines up exactly with the end of the last action -- meaning the
+            # device should also get one more call (the end-of-experiment shutdown)
+            # one gap_seconds after the last action.
+            expected_actions = len(intensities)
+            expected_total_calls = expected_actions + 1
+            deadline = time.monotonic() + buffer_seconds + (expected_actions + 1) * gap_seconds + 15
+            print(f"Waiting up to {deadline - time.monotonic():.0f}s for {expected_actions} actions + the end-of-experiment shutdown...")
+            while time.monotonic() < deadline and len(_FakeDeviceHandler.calls) < expected_total_calls:
                 time.sleep(1)
 
             calls = _FakeDeviceHandler.calls
-            print(f"\nReceived {len(calls)}/{expected} calls:")
+            print(f"\nReceived {len(calls)}/{expected_total_calls} calls:")
             for i, call in enumerate(calls):
                 print(f"  #{i + 1} at {call['time'].isoformat()}  ch0={call['ch0']} ch1={call['ch1']}")
 
-            assert len(calls) == expected, f"expected {expected} commands to fire, got {len(calls)}"
+            assert len(calls) == expected_total_calls, f"expected {expected_total_calls} commands to fire, got {len(calls)}"
 
-            for call, expected_intensity in zip(calls, intensities):
+            action_calls = calls[:expected_actions]
+            for call, expected_intensity in zip(action_calls, intensities):
                 assert float(call["ch0"]) == expected_intensity
                 assert float(call["ch1"]) == expected_intensity
 
-            gaps = [(calls[i + 1]["time"] - calls[i]["time"]).total_seconds() for i in range(len(calls) - 1)]
+            shutdown_call = calls[-1]
+            assert float(shutdown_call["ch0"]) == 0.0, "last call should be the end-of-experiment shutdown (zero)"
+            assert float(shutdown_call["ch1"]) == 0.0
+
+            gaps = [(action_calls[i + 1]["time"] - action_calls[i]["time"]).total_seconds() for i in range(len(action_calls) - 1)]
             for gap in gaps:
                 assert abs(gap - gap_seconds) <= 2, f"expected ~{gap_seconds}s between commands, got {gap:.1f}s"
 
             final = _api(base_url, "GET", f"/api/v1/experiments/{experiment_id}")
             print(f"Final experiment status: {final['status']}")
-            assert final["status"] == "ACTIVE"
+            assert final["status"] == "COMPLETED"
 
-            print("\nPASS -- all commands fired in order, on time, with the right values.")
+            print("\nPASS -- all actions fired in order, on time, with the right values, then the experiment auto-completed.")
         finally:
             if device_server is not None:
                 device_server.shutdown()

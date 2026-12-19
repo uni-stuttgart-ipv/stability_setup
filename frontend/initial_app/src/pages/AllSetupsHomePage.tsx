@@ -25,7 +25,16 @@ function AllSetupsHomePage() {
 
   return (
     <Page>
-      <h1>All Setups</h1>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1>All Setups</h1>
+        <button
+          type="button"
+          onClick={() => navigate('/procedures')}
+          className="cursor-pointer rounded-lg border border-border bg-accent px-[1.1rem] py-2 text-[0.9rem] text-white hover:opacity-90"
+        >
+          Procedures
+        </button>
+      </div>
       {loading ? (
         <p>Loading setups…</p>
       ) : (
