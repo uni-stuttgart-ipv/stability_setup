@@ -161,28 +161,34 @@ def test_two_experiments_run_concurrently():
             gap_seconds = 20
             buffer_seconds = 20  # headroom before the first action, same as test_scheduler_live.py
 
-            # Both experiments share the exact same start time and per-action gaps, so
-            # every pair of corresponding events (A's Nth action, B's Nth action) is
-            # scheduled to fire at the identical instant.
+            # One procedure, reused by both experiments (on two different devices) --
+            # exactly the reuse-across-devices use case procedures exist for. Since
+            # both experiments share the same procedure and start time, every pair of
+            # corresponding events (A's Nth action, B's Nth action) is scheduled to
+            # fire at the identical instant.
+            print("Creating a shared procedure for both experiments...")
+            procedure = _api(base_url, "POST", "/api/v1/procedures", {
+                "name": f"concurrent test procedure {suffix}",
+                "blocks": [{
+                    "repeat": 1,
+                    "actions": [
+                        {"set_intensity_percent": v, "duration_hours": gap_seconds / 3600}
+                        for v in intensities
+                    ],
+                }],
+            })
+
             start = datetime.now(timezone.utc) + timedelta(seconds=buffer_seconds)
-            end = start + timedelta(seconds=gap_seconds * len(intensities) + 60)
 
             def build_payload(name: str, device_id: str) -> dict:
                 return {
                     "name": name,
                     "device_id": device_id,
                     "start_time": start.isoformat(),
-                    "end_time": end.isoformat(),
-                    "blocks": [{
-                        "repeat": 1,
-                        "actions": [
-                            {"set_intensity_percent": v, "duration_hours": gap_seconds / 3600}
-                            for v in intensities
-                        ],
-                    }],
+                    "procedure_id": procedure["procedure_id"],
                 }
 
-            print(f"Creating two {len(intensities)}-action experiments, both starting in {buffer_seconds}s...")
+            print(f"Creating two experiments from that procedure ({len(intensities)} actions), both starting in {buffer_seconds}s...")
             exp_a = _api(base_url, "POST", "/api/v1/experiments", build_payload(f"concurrent A {device_a_id}", device_a_id))
             exp_b = _api(base_url, "POST", "/api/v1/experiments", build_payload(f"concurrent B {device_b_id}", device_b_id))
             assert exp_a["status"] == "INACTIVE"

@@ -2,6 +2,7 @@ import { useMemo } from 'react'
 import { useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { activateExperiment, fetchExperiments, stopExperiment } from '../api/experimentApi'
+import { fetchProcedures } from '../api/procedureApi'
 import BackLink from '../components/layout/BackLink'
 import Page from '../components/layout/Page'
 import type { ExperimentStatus } from '../types'
@@ -42,6 +43,19 @@ function ManageExperimentsPage() {
     queryFn: fetchExperiments,
   })
 
+  const proceduresQuery = useQuery({
+    queryKey: ['procedures'],
+    queryFn: fetchProcedures,
+  })
+
+  const procedureNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const procedure of proceduresQuery.data ?? []) {
+      map.set(procedure.procedure_id, procedure.name)
+    }
+    return map
+  }, [proceduresQuery.data])
+
   const activateMutation = useMutation({
     mutationFn: activateExperiment,
     onSuccess: () => {
@@ -63,7 +77,7 @@ function ManageExperimentsPage() {
 
   return (
     <Page>
-      {setupId && <BackLink to={`/setups/${setupId}/solar-simulator`}>← Solar Simulator</BackLink>}
+      {setupId && <BackLink to={`/setups/${setupId}`}>← Setup</BackLink>}
       <h1>Experiments</h1>
       {deviceId && <p className="text-[0.85rem] text-text-muted">Device: {deviceId}</p>}
 
@@ -88,7 +102,7 @@ function ManageExperimentsPage() {
             <table className="w-full border-collapse">
               <thead>
                 <tr>
-                  {['NAME', 'STATUS', 'START', 'END', 'BLOCKS', 'CREATED', 'ACTIONS'].map((label) => (
+                  {['NAME', 'STATUS', 'START', 'END', 'PROCEDURE', 'CREATED', 'ACTIONS'].map((label) => (
                     <th key={label} className={HEADER_CLASS}>
                       {label}
                     </th>
@@ -97,7 +111,7 @@ function ManageExperimentsPage() {
               </thead>
               <tbody>
                 {experiments.map((experiment) => {
-                  const { name, start_time, end_time, blocks } = experiment.experiment_json
+                  const { name, start_time, end_time } = experiment.experiment_json
                   return (
                     <tr key={experiment.experiment_id}>
                       <td className={CELL_CLASS}>{name}</td>
@@ -110,7 +124,7 @@ function ManageExperimentsPage() {
                       </td>
                       <td className={CELL_CLASS}>{formatDate(start_time)}</td>
                       <td className={CELL_CLASS}>{formatDate(end_time)}</td>
-                      <td className={CELL_CLASS}>{blocks.length}</td>
+                      <td className={CELL_CLASS}>{procedureNameById.get(experiment.procedure_id) ?? experiment.procedure_id}</td>
                       <td className={CELL_CLASS}>{formatDate(experiment.created_at)}</td>
                       <td className={CELL_CLASS}>
                         {(() => {

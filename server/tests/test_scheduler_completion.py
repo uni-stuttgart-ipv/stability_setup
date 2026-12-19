@@ -153,19 +153,22 @@ def test_experiment_completes_at_end_time(tmp_path_factory=None):
             _api(base_url, "POST", "/heartbeat", {"device_id": device_id, "ip": f"127.0.0.1:{device_port}"})
 
             buffer_seconds = 15  # headroom before the action fires
-            action_duration_seconds = 10  # action's own length -> end_time = start + this
+            action_duration_seconds = 10  # action's own length -> server-computed end_time = start + this
 
-            start = datetime.now(timezone.utc) + timedelta(seconds=buffer_seconds)
-            end = start + timedelta(seconds=action_duration_seconds)
-            payload = {
-                "name": f"completion test {device_id}",
-                "device_id": device_id,
-                "start_time": start.isoformat(),
-                "end_time": end.isoformat(),
+            procedure = _api(base_url, "POST", "/api/v1/procedures", {
+                "name": f"completion test procedure {device_id}",
                 "blocks": [{
                     "repeat": 1,
                     "actions": [{"set_intensity_percent": 77, "duration_hours": action_duration_seconds / 3600}],
                 }],
+            })
+
+            start = datetime.now(timezone.utc) + timedelta(seconds=buffer_seconds)
+            payload = {
+                "name": f"completion test {device_id}",
+                "device_id": device_id,
+                "start_time": start.isoformat(),
+                "procedure_id": procedure["procedure_id"],
             }
 
             print(f"Creating experiment: 1 action fires in {buffer_seconds}s, end_time {action_duration_seconds}s after that...")
@@ -226,17 +229,20 @@ def test_experiment_pauses_if_shutdown_unconfirmed():
             buffer_seconds = 10
             action_duration_seconds = 8
 
-            start = datetime.now(timezone.utc) + timedelta(seconds=buffer_seconds)
-            end = start + timedelta(seconds=action_duration_seconds)
-            payload = {
-                "name": f"completion fail test {device_id}",
-                "device_id": device_id,
-                "start_time": start.isoformat(),
-                "end_time": end.isoformat(),
+            procedure = _api(base_url, "POST", "/api/v1/procedures", {
+                "name": f"completion fail test procedure {device_id}",
                 "blocks": [{
                     "repeat": 1,
                     "actions": [{"set_intensity_percent": 50, "duration_hours": action_duration_seconds / 3600}],
                 }],
+            })
+
+            start = datetime.now(timezone.utc) + timedelta(seconds=buffer_seconds)
+            payload = {
+                "name": f"completion fail test {device_id}",
+                "device_id": device_id,
+                "start_time": start.isoformat(),
+                "procedure_id": procedure["procedure_id"],
             }
 
             experiment = _api(base_url, "POST", "/api/v1/experiments", payload)

@@ -43,6 +43,8 @@ export interface TimeRange {
   label: string
 }
 
+// Draft-side (UI) shapes used while editing a procedure's blocks, whether that's
+// happening inside the procedure editor or (read-only) a preview elsewhere.
 export interface ExperimentAction {
   id: string
   setIntensityPercent: number
@@ -58,23 +60,57 @@ export interface ExperimentBlock {
   actions: ExperimentAction[]
 }
 
-export interface ExperimentDraft {
+// Wire shapes for a procedure's blocks -- mirrors the backend's
+// ExperimentAction/ExperimentBlock pydantic schemas.
+export interface ProcedureActionPayload {
+  set_intensity_percent: number
+  duration_hours: number
+}
+
+export interface ProcedureBlockPayload {
+  repeat: number
+  actions: ProcedureActionPayload[]
+}
+
+export interface ProcedureJson {
+  blocks: ProcedureBlockPayload[]
+}
+
+export interface ProcedureDraft {
   name: string
-  deviceId: string
-  startTime: string
-  endTime: string
+  description: string
   blocks: ExperimentBlock[]
 }
 
-export interface ExperimentPayload {
+export interface ProcedurePayload {
+  name: string
+  description: string | null
+  blocks: ProcedureBlockPayload[]
+}
+
+// Mirrors the backend's ProcedureOut schema.
+export interface Procedure {
+  procedure_id: string
+  name: string
+  description: string | null
+  procedure_json: ProcedureJson
+  created_at: string
+}
+
+export interface ExperimentCreatePayload {
+  name: string
+  device_id: string
+  start_time: string
+  procedure_id: string
+}
+
+// The slimmed experiment_json: now just the instance-specific fields, since the
+// procedure's blocks live in Experiment.procedure_json instead.
+export interface ExperimentJson {
   name: string
   device_id: string
   start_time: string
   end_time: string
-  blocks: {
-    repeat: number
-    actions: { set_intensity_percent: number; duration_hours: number }[]
-  }[]
 }
 
 export type ExperimentStatus =
@@ -89,7 +125,11 @@ export type ExperimentStatus =
 // Mirrors the backend's ExperimentOut schema.
 export interface Experiment {
   experiment_id: string
-  experiment_json: ExperimentPayload
+  experiment_json: ExperimentJson
+  procedure_id: string
+  // Frozen snapshot of the procedure's blocks as they were when this experiment
+  // was created -- editing the procedure afterwards never changes this.
+  procedure_json: ProcedureJson
   status: ExperimentStatus
   needs_admin: boolean
   failure_reason: string | null

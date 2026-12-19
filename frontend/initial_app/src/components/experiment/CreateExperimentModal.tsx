@@ -1,36 +1,66 @@
-import { useEffect, useMemo, useState } from 'react'
-import { createExperiment } from '../../api/experimentApi'
-import type { ExperimentBlock } from '../../types'
-import {
-  buildExperimentPayload,
-  createBlock,
-  duplicateBlock as cloneBlock,
-  totalExperimentDurationHours,
-} from '../../utils/experiment'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { useQuery } from '@tanstack/react-query'
+import { activateExperiment, createExperiment } from '../../api/experimentApi'
+import { fetchProcedures } from '../../api/procedureApi'
+import { payloadBlocksToEditorBlocks, totalPayloadDurationHours } from '../../utils/experiment'
 import { toLocalInputValue } from '../../utils/timeRange'
-import ExperimentBlockEditor from './ExperimentBlockEditor'
 import ExperimentTimelinePreview from './ExperimentTimelinePreview'
 
 interface CreateExperimentModalProps {
   deviceId: string
   deviceLabel: string
   onClose: () => void
+  onCreated?: () => void
 }
 
-function CreateExperimentModal({ deviceId, deviceLabel, onClose }: CreateExperimentModalProps) {
+type RunMode = 'now' | 'at'
+
+const RUN_MODE_LABEL: Record<RunMode, string> = {
+  now: 'Run Now',
+  at: 'Run At…',
+}
+
+function CreateExperimentModal({ deviceId, deviceLabel, onClose, onCreated }: CreateExperimentModalProps) {
   const [name, setName] = useState('')
+  const [runMode, setRunMode] = useState<RunMode>('now')
+  const [runMenuOpen, setRunMenuOpen] = useState(false)
+  const runMenuRef = useRef<HTMLDivElement>(null)
   const [startTime, setStartTime] = useState(() => toLocalInputValue(new Date()))
-  const [blocks, setBlocks] = useState<ExperimentBlock[]>(() => [createBlock()])
+  const [procedureId, setProcedureId] = useState('')
   const [validationError, setValidationError] = useState<string | null>(null)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
-  // End time isn't user-set — it's always start time + however long the protocol
-  // below actually takes to run (blocks run back-to-back, repeats included), so it
-  // stays in sync automatically as the start time or the blocks change.
-  const totalDurationHours = useMemo(() => totalExperimentDurationHours(blocks), [blocks])
+  const proceduresQuery = useQuery({
+    queryKey: ['procedures'],
+    queryFn: fetchProcedures,
+  })
+  const procedures = useMemo(() => proceduresQuery.data ?? [], [proceduresQuery.data])
+
+  // Default to the first procedure once the list loads, so there's always a valid
+  // selection if one exists, without needing a separate effect just to seed state.
+  const effectiveProcedureId = procedureId || procedures[0]?.procedure_id || ''
+
+  const selectedProcedure = useMemo(
+    () => procedures.find((procedure) => procedure.procedure_id === effectiveProcedureId),
+    [procedures, effectiveProcedureId],
+  )
+
+  const totalDurationHours = useMemo(
+    () => (selectedProcedure ? totalPayloadDurationHours(selectedProcedure.procedure_json.blocks) : 0),
+    [selectedProcedure],
+  )
+
+  const previewBlocks = useMemo(
+    () => (selectedProcedure ? payloadBlocksToEditorBlocks(selectedProcedure.procedure_json.blocks) : []),
+    [selectedProcedure],
+  )
+
+  // The server computes the authoritative end_time; this is just a live preview,
+  // only relevant once a start time is actually chosen (runMode === 'at').
   const endTime = useMemo(() => {
     const start = new Date(startTime)
-    if (!startTime || Number.isNaN(start.getTime())) return ''
+    if (!startTime || Number.isNaN(start.getTime()) || totalDurationHours <= 0) return ''
     return toLocalInputValue(new Date(start.getTime() + totalDurationHours * 60 * 60_000))
   }, [startTime, totalDurationHours])
 
@@ -47,76 +77,55 @@ function CreateExperimentModal({ deviceId, deviceLabel, onClose }: CreateExperim
     }
   }, [onClose])
 
-  function updateBlock(updated: ExperimentBlock) {
-    setBlocks((prev) => prev.map((block) => (block.id === updated.id ? updated : block)))
-  }
+  useEffect(() => {
+    function handlePointerDown(event: MouseEvent) {
+      if (runMenuRef.current && !runMenuRef.current.contains(event.target as Node)) {
+        setRunMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => document.removeEventListener('mousedown', handlePointerDown)
+  }, [])
 
-  function deleteBlock(id: string) {
-    setBlocks((prev) => prev.filter((block) => block.id !== id))
-  }
-
-  function duplicateBlockAt(id: string) {
-    setBlocks((prev) => {
-      const index = prev.findIndex((block) => block.id === id)
-      if (index === -1) return prev
-      const next = [...prev]
-      next.splice(index + 1, 0, cloneBlock(prev[index]))
-      return next
-    })
-  }
-
-  function moveBlock(id: string, direction: -1 | 1) {
-    setBlocks((prev) => {
-      const index = prev.findIndex((block) => block.id === id)
-      const targetIndex = index + direction
-      if (index === -1 || targetIndex < 0 || targetIndex >= prev.length) return prev
-      const next = [...prev]
-      ;[next[index], next[targetIndex]] = [next[targetIndex], next[index]]
-      return next
-    })
-  }
-
-  function addBlock() {
-    setBlocks((prev) => [...prev, createBlock()])
-  }
-
-  async function handleCreate() {
+  async function handleRun() {
     const trimmedName = name.trim()
 
     if (!trimmedName) {
       setValidationError('Give the experiment a name.')
       return
     }
-    if (!startTime) {
+    if (runMode === 'at' && !startTime) {
       setValidationError('Set a start time.')
       return
     }
-    if (blocks.length === 0 || blocks.every((block) => block.actions.length === 0)) {
-      setValidationError('Add at least one block with an action.')
+    if (runMode === 'at' && new Date(startTime) <= new Date()) {
+      setValidationError('Pick a start time in the future.')
       return
     }
-    if (totalDurationHours <= 0) {
-      setValidationError('Every action needs a duration greater than zero.')
+    if (!effectiveProcedureId) {
+      setValidationError('Pick a procedure.')
       return
     }
-    const start = new Date(startTime)
-    const end = new Date(endTime)
 
     setValidationError(null)
     setIsSubmitting(true)
     try {
-      const payload = buildExperimentPayload({
+      const startIso = runMode === 'now' ? new Date().toISOString() : new Date(startTime).toISOString()
+      const experiment = await createExperiment({
         name: trimmedName,
-        deviceId,
-        startTime: start.toISOString(),
-        endTime: end.toISOString(),
-        blocks,
+        device_id: deviceId,
+        start_time: startIso,
+        procedure_id: effectiveProcedureId,
       })
-      await createExperiment(payload)
+      // Both "Run Now" and "Run At" hand the experiment straight to the scheduler --
+      // for a future start time it simply waits to fire the first action, so there's
+      // no separate INACTIVE "created but not running" state to leave the user in.
+      await activateExperiment(experiment.experiment_id)
+      onCreated?.()
       onClose()
     } catch (error) {
-      console.error('Failed to create experiment:', error)
-      setValidationError("Couldn't save the experiment. Check that the API server is running.")
+      console.error('Failed to run experiment:', error)
+      setValidationError("Couldn't start the experiment. Check that the API server is running.")
     } finally {
       setIsSubmitting(false)
     }
@@ -128,11 +137,11 @@ function CreateExperimentModal({ deviceId, deviceLabel, onClose }: CreateExperim
       onClick={onClose}
     >
       <div
-        className="w-full max-w-[960px] rounded-[14px] border border-border bg-surface shadow-[0_20px_60px_rgba(0,0,0,0.35)]"
+        className="w-full max-w-[640px] rounded-[14px] border border-border bg-surface shadow-[0_20px_60px_rgba(0,0,0,0.35)]"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <h2 className="m-0 text-[1.15rem] font-semibold text-text">Create Experiment</h2>
+          <h2 className="m-0 text-[1.15rem] font-semibold text-text">Run Experiment</h2>
           <button
             type="button"
             onClick={onClose}
@@ -144,7 +153,7 @@ function CreateExperimentModal({ deviceId, deviceLabel, onClose }: CreateExperim
         </div>
 
         <div className="max-h-[75vh] overflow-y-auto">
-          <div className="flex flex-col gap-4 border-b border-border px-6 py-5">
+          <div className="flex flex-col gap-4 px-6 py-5">
             <label className="flex flex-col gap-1 text-[0.85rem] text-text-muted">
               Experiment Name
               <input
@@ -166,65 +175,65 @@ function CreateExperimentModal({ deviceId, deviceLabel, onClose }: CreateExperim
               />
             </label>
 
-            <div className="flex flex-wrap gap-4">
-              <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-[0.85rem] text-text-muted">
-                Start Time
-                <input
-                  type="datetime-local"
-                  value={startTime}
-                  onChange={(event) => setStartTime(event.target.value)}
-                  className="rounded-md border border-border bg-surface px-3 py-2 text-[0.9rem] text-text [font-variant-numeric:tabular-nums]"
-                />
-              </label>
-              <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-[0.85rem] text-text-muted">
-                End Time
-                <input
-                  type="datetime-local"
-                  value={endTime}
-                  readOnly
-                  className="cursor-not-allowed rounded-md border border-border bg-surface-muted px-3 py-2 text-[0.9rem] text-text-muted [font-variant-numeric:tabular-nums]"
-                />
-              </label>
-            </div>
-          </div>
+            <label className="flex flex-col gap-1 text-[0.85rem] text-text-muted">
+              Procedure
+              {proceduresQuery.isPending ? (
+                <span className="text-[0.85rem] text-text-muted">Loading procedures…</span>
+              ) : procedures.length === 0 ? (
+                <span className="text-[0.85rem] text-error">
+                  No procedures yet —{' '}
+                  <Link to="/procedures" className="underline">
+                    create one first
+                  </Link>
+                  .
+                </span>
+              ) : (
+                <select
+                  value={effectiveProcedureId}
+                  onChange={(event) => setProcedureId(event.target.value)}
+                  className="cursor-pointer rounded-md border border-border bg-surface px-3 py-2 text-[0.9rem] text-text"
+                >
+                  {procedures.map((procedure) => (
+                    <option key={procedure.procedure_id} value={procedure.procedure_id}>
+                      {procedure.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </label>
 
-          <div className="border-b border-border px-6 py-5">
-            <h3 className="mb-4 text-[0.8rem] font-semibold tracking-[0.05em] text-text-muted">PROTOCOL</h3>
-            <div className="flex flex-col">
-              {blocks.map((block, index) => (
-                <div key={block.id}>
-                  <ExperimentBlockEditor
-                    block={block}
-                    index={index}
-                    isFirst={index === 0}
-                    isLast={index === blocks.length - 1}
-                    onChange={updateBlock}
-                    onDelete={() => deleteBlock(block.id)}
-                    onDuplicate={() => duplicateBlockAt(block.id)}
-                    onMoveUp={() => moveBlock(block.id, -1)}
-                    onMoveDown={() => moveBlock(block.id, 1)}
+            {runMode === 'at' && (
+              <div className="flex flex-wrap gap-4">
+                <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-[0.85rem] text-text-muted">
+                  Start Time
+                  <input
+                    type="datetime-local"
+                    value={startTime}
+                    min={toLocalInputValue(new Date())}
+                    onChange={(event) => setStartTime(event.target.value)}
+                    className="rounded-md border border-border bg-surface px-3 py-2 text-[0.9rem] text-text [font-variant-numeric:tabular-nums]"
                   />
-                  {index < blocks.length - 1 && (
-                    <div className="flex justify-center py-1 text-text-muted" aria-hidden="true">
-                      ↓
-                    </div>
-                  )}
-                </div>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={addBlock}
-              className="mt-3 cursor-pointer rounded-md border border-dashed border-border px-4 py-2 text-[0.85rem] text-text hover:border-accent hover:text-accent"
-            >
-              + Add Block
-            </button>
+                </label>
+                <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-[0.85rem] text-text-muted">
+                  End Time (estimated)
+                  <input
+                    type="datetime-local"
+                    value={endTime}
+                    readOnly
+                    className="cursor-not-allowed rounded-md border border-border bg-surface-muted px-3 py-2 text-[0.9rem] text-text-muted [font-variant-numeric:tabular-nums]"
+                  />
+                </label>
+              </div>
+            )}
           </div>
 
-          <div className="px-6 py-5">
-            <h3 className="mb-3 text-[0.8rem] font-semibold tracking-[0.05em] text-text-muted">TIMELINE PREVIEW</h3>
-            <ExperimentTimelinePreview blocks={blocks} />
-          </div>
+          {selectedProcedure && (
+            <div className="border-t border-border px-6 py-5">
+              <h3 className="mb-3 text-[0.8rem] font-semibold tracking-[0.05em] text-text-muted">TIMELINE PREVIEW</h3>
+              <ExperimentTimelinePreview blocks={previewBlocks} />
+              <p className="mt-2 text-[0.8rem] text-text-muted">Total duration: {totalDurationHours.toFixed(2)}h</p>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center justify-between border-t border-border px-6 py-4">
@@ -237,14 +246,47 @@ function CreateExperimentModal({ deviceId, deviceLabel, onClose }: CreateExperim
             >
               Cancel
             </button>
-            <button
-              type="button"
-              onClick={handleCreate}
-              disabled={isSubmitting}
-              className="cursor-pointer rounded-lg border border-border bg-accent px-4 py-2 text-[0.9rem] text-white disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              Create Experiment
-            </button>
+
+            <div className="relative inline-flex" ref={runMenuRef}>
+              <button
+                type="button"
+                onClick={handleRun}
+                disabled={isSubmitting || procedures.length === 0}
+                className="cursor-pointer rounded-l-lg border border-border bg-accent px-4 py-2 text-[0.9rem] text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isSubmitting ? 'Starting…' : RUN_MODE_LABEL[runMode]}
+              </button>
+              <button
+                type="button"
+                onClick={() => setRunMenuOpen((open) => !open)}
+                disabled={isSubmitting || procedures.length === 0}
+                aria-haspopup="menu"
+                aria-expanded={runMenuOpen}
+                aria-label="Choose when to run"
+                className="cursor-pointer rounded-r-lg border border-l border-border border-l-white/20 bg-accent px-2 py-2 text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                ▾
+              </button>
+              {runMenuOpen && (
+                <div className="absolute bottom-[calc(100%+0.3rem)] right-0 z-20 min-w-[160px] rounded-lg border border-border bg-surface p-1 shadow-[0_8px_24px_rgba(0,0,0,0.25)]">
+                  {(Object.keys(RUN_MODE_LABEL) as RunMode[]).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      onClick={() => {
+                        setRunMode(mode)
+                        setRunMenuOpen(false)
+                      }}
+                      className={`block w-full cursor-pointer rounded-md px-3 py-[0.4rem] text-left text-[0.85rem] hover:bg-surface-muted ${
+                        mode === runMode ? 'text-accent' : 'text-text'
+                      }`}
+                    >
+                      {RUN_MODE_LABEL[mode]}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
