@@ -16,7 +16,16 @@ export async function activateExperiment(experimentId: string): Promise<Experime
   return response.data
 }
 
+export async function pauseExperiment(experimentId: string): Promise<Experiment> {
+  const response = await apiClient.post<Experiment>(`/api/v1/experiments/${experimentId}/pause`)
+  return response.data
+}
+
 export async function stopExperiment(experimentId: string): Promise<Experiment> {
   const response = await apiClient.post<Experiment>(`/api/v1/experiments/${experimentId}/stop`)
   return response.data
+}
+
+export async function deleteExperiment(experimentId: string): Promise<void> {
+  await apiClient.delete(`/api/v1/experiments/${experimentId}`)
 }

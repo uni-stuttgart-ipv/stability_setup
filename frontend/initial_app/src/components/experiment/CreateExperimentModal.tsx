@@ -252,7 +252,7 @@ function CreateExperimentModal({ deviceId, deviceLabel, onClose, onCreated }: Cr
                 type="button"
                 onClick={handleRun}
                 disabled={isSubmitting || procedures.length === 0}
-                className="cursor-pointer rounded-l-lg border border-border bg-accent px-4 py-2 text-[0.9rem] text-white disabled:cursor-not-allowed disabled:opacity-60"
+                className="min-w-[110px] cursor-pointer rounded-l-lg border border-border bg-accent px-4 py-2 text-center text-[0.9rem] text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {isSubmitting ? 'Starting…' : RUN_MODE_LABEL[runMode]}
               </button>
@@ -260,28 +260,34 @@ function CreateExperimentModal({ deviceId, deviceLabel, onClose, onCreated }: Cr
                 type="button"
                 onClick={() => setRunMenuOpen((open) => !open)}
                 disabled={isSubmitting || procedures.length === 0}
-                aria-haspopup="menu"
+                aria-haspopup="listbox"
                 aria-expanded={runMenuOpen}
                 aria-label="Choose when to run"
-                className="cursor-pointer rounded-r-lg border border-l border-border border-l-white/20 bg-accent px-2 py-2 text-white disabled:cursor-not-allowed disabled:opacity-60"
+                className="cursor-pointer rounded-r-lg border border-y border-r border-border border-l border-l-white/20 bg-accent px-2 py-2 text-[0.7rem] text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 ▾
               </button>
               {runMenuOpen && (
-                <div className="absolute bottom-[calc(100%+0.3rem)] right-0 z-20 min-w-[160px] rounded-lg border border-border bg-surface p-1 shadow-[0_8px_24px_rgba(0,0,0,0.25)]">
+                <div
+                  className="absolute bottom-[calc(100%+0.4rem)] right-0 z-20 min-w-[180px] rounded-[10px] border border-border bg-surface p-[0.35rem] shadow-[0_8px_24px_rgba(0,0,0,0.12)]"
+                  role="listbox"
+                >
                   {(Object.keys(RUN_MODE_LABEL) as RunMode[]).map((mode) => (
                     <button
-                      key={mode}
                       type="button"
+                      key={mode}
+                      className="flex w-full cursor-pointer items-center gap-[0.55rem] rounded-md border-0 bg-transparent px-2 py-[0.4rem] text-left text-[0.85rem] text-text hover:bg-surface-muted"
+                      role="option"
+                      aria-selected={mode === runMode}
                       onClick={() => {
                         setRunMode(mode)
                         setRunMenuOpen(false)
                       }}
-                      className={`block w-full cursor-pointer rounded-md px-3 py-[0.4rem] text-left text-[0.85rem] hover:bg-surface-muted ${
-                        mode === runMode ? 'text-accent' : 'text-text'
-                      }`}
                     >
-                      {RUN_MODE_LABEL[mode]}
+                      <span className="inline-flex w-4 justify-center text-base font-bold text-accent" aria-hidden="true">
+                        {mode === runMode ? '✓' : ''}
+                      </span>
+                      <span>{RUN_MODE_LABEL[mode]}</span>
                     </button>
                   ))}
                 </div>

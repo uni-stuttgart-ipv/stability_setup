@@ -79,7 +79,7 @@ function TimeRangeSelect({ value, onChange }: TimeRangeSelectProps) {
             <button
               type="button"
               key={option.key}
-              className="flex w-full cursor-pointer items-center gap-[0.55rem] rounded-md px-2 py-[0.4rem] text-left text-[0.85rem] text-text hover:bg-surface-muted"
+              className="flex w-full cursor-pointer items-center gap-[0.55rem] rounded-md border-0 bg-transparent px-2 py-[0.4rem] text-left text-[0.85rem] text-text hover:bg-surface-muted"
               role="option"
               aria-selected={value.preset === option.key}
               onClick={() => handlePresetSelect(option.key)}
@@ -94,7 +94,7 @@ function TimeRangeSelect({ value, onChange }: TimeRangeSelectProps) {
           <div className="mt-[0.35rem] border-t border-border pt-[0.35rem]">
             <button
               type="button"
-              className="flex w-full cursor-pointer items-center gap-[0.55rem] rounded-md px-2 py-[0.4rem] text-left text-[0.85rem] text-text hover:bg-surface-muted"
+              className="flex w-full cursor-pointer items-center gap-[0.55rem] rounded-md border-0 bg-transparent px-2 py-[0.4rem] text-left text-[0.85rem] text-text hover:bg-surface-muted"
               role="option"
               aria-selected={value.preset === 'custom'}
               onClick={() => setShowCustom((show) => !show)}

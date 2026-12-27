@@ -14,11 +14,13 @@ import ExperimentTimelinePreview from '../experiment/ExperimentTimelinePreview'
 interface CreateProcedureModalProps {
   /** When set, the modal edits this procedure instead of creating a new one. */
   procedure?: Procedure
+  /** Renders every field as non-editable and hides the save action. */
+  readOnly?: boolean
   onClose: () => void
   onSaved: () => void
 }
 
-function CreateProcedureModal({ procedure, onClose, onSaved }: CreateProcedureModalProps) {
+function CreateProcedureModal({ procedure, readOnly = false, onClose, onSaved }: CreateProcedureModalProps) {
   const isEditing = Boolean(procedure)
   const [name, setName] = useState(procedure?.name ?? '')
   const [description, setDescription] = useState(procedure?.description ?? '')
@@ -121,7 +123,9 @@ function CreateProcedureModal({ procedure, onClose, onSaved }: CreateProcedureMo
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-border px-6 py-4">
-          <h2 className="m-0 text-[1.15rem] font-semibold text-text">{isEditing ? 'Edit Procedure' : 'Create Procedure'}</h2>
+          <h2 className="m-0 text-[1.15rem] font-semibold text-text">
+            {readOnly ? 'View Procedure' : isEditing ? 'Edit Procedure' : 'Create Procedure'}
+          </h2>
           <button
             type="button"
             onClick={onClose}
@@ -139,9 +143,10 @@ function CreateProcedureModal({ procedure, onClose, onSaved }: CreateProcedureMo
               <input
                 type="text"
                 value={name}
+                readOnly={readOnly}
                 onChange={(event) => setName(event.target.value)}
                 placeholder="Light Soaking Protocol"
-                className="rounded-md border border-border bg-surface px-3 py-2 text-[0.9rem] text-text"
+                className="rounded-md border border-border bg-surface px-3 py-2 text-[0.9rem] text-text read-only:cursor-not-allowed read-only:bg-surface-muted read-only:text-text-muted"
               />
             </label>
 
@@ -149,10 +154,11 @@ function CreateProcedureModal({ procedure, onClose, onSaved }: CreateProcedureMo
               Description (optional)
               <textarea
                 value={description}
+                readOnly={readOnly}
                 onChange={(event) => setDescription(event.target.value)}
                 rows={2}
                 placeholder="What this procedure is for, when to use it…"
-                className="resize-y rounded-md border border-border bg-surface px-3 py-2 text-[0.9rem] text-text"
+                className="resize-y rounded-md border border-border bg-surface px-3 py-2 text-[0.9rem] text-text read-only:cursor-not-allowed read-only:resize-none read-only:bg-surface-muted read-only:text-text-muted"
               />
             </label>
           </div>
@@ -167,6 +173,7 @@ function CreateProcedureModal({ procedure, onClose, onSaved }: CreateProcedureMo
                     index={index}
                     isFirst={index === 0}
                     isLast={index === blocks.length - 1}
+                    readOnly={readOnly}
                     onChange={updateBlock}
                     onDelete={() => deleteBlock(block.id)}
                     onDuplicate={() => duplicateBlockAt(block.id)}
@@ -181,13 +188,15 @@ function CreateProcedureModal({ procedure, onClose, onSaved }: CreateProcedureMo
                 </div>
               ))}
             </div>
-            <button
-              type="button"
-              onClick={addBlock}
-              className="mt-3 cursor-pointer rounded-md border border-dashed border-border px-4 py-2 text-[0.85rem] text-text hover:border-accent hover:text-accent"
-            >
-              + Add Block
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={addBlock}
+                className="mt-3 cursor-pointer rounded-md border border-dashed border-border px-4 py-2 text-[0.85rem] text-text hover:border-accent hover:text-accent"
+              >
+                + Add Block
+              </button>
+            )}
           </div>
 
           <div className="px-6 py-5">
@@ -205,16 +214,18 @@ function CreateProcedureModal({ procedure, onClose, onSaved }: CreateProcedureMo
               onClick={onClose}
               className="cursor-pointer rounded-lg border border-border bg-surface px-4 py-2 text-[0.9rem] text-text hover:bg-surface-muted"
             >
-              Cancel
+              {readOnly ? 'Close' : 'Cancel'}
             </button>
-            <button
-              type="button"
-              onClick={handleSave}
-              disabled={isSubmitting}
-              className="cursor-pointer rounded-lg border border-border bg-accent px-4 py-2 text-[0.9rem] text-white disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {isEditing ? 'Save Changes' : 'Create Procedure'}
-            </button>
+            {!readOnly && (
+              <button
+                type="button"
+                onClick={handleSave}
+                disabled={isSubmitting}
+                className="cursor-pointer rounded-lg border border-border bg-accent px-4 py-2 text-[0.9rem] text-white disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {isEditing ? 'Save Changes' : 'Create Procedure'}
+              </button>
+            )}
           </div>
         </div>
       </div>

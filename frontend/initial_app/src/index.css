@@ -15,6 +15,7 @@
   --online: #2fb344;
   --offline: #9aa0a6;
   --error: #e03131;
+  --warning: #d97706;
 
   color-scheme: light dark;
   font: 16px/1.5 system-ui, 'Segoe UI', Roboto, sans-serif;
@@ -29,6 +30,7 @@
     --text: #e7e7ea;
     --text-muted: #9a9ba3;
     --accent: #8b8bf0;
+    --warning: #f59e0b;
   }
 }
 
@@ -43,6 +45,7 @@
   --color-online: var(--online);
   --color-offline: var(--offline);
   --color-error: var(--error);
+  --color-warning: var(--warning);
 }
 
 * {

@@ -1,12 +1,20 @@
-import { useMemo } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useParams } from 'react-router-dom'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { activateExperiment, fetchExperiments, stopExperiment } from '../api/experimentApi'
+import {
+  activateExperiment,
+  deleteExperiment,
+  fetchExperiments,
+  pauseExperiment,
+  stopExperiment,
+} from '../api/experimentApi'
 import { fetchProcedures } from '../api/procedureApi'
 import BackLink from '../components/layout/BackLink'
 import Page from '../components/layout/Page'
 import type { ExperimentStatus } from '../types'
 import { deviceIdForSetup } from '../utils/device'
+
+const DELETABLE_STATUSES: ExperimentStatus[] = ['INACTIVE', 'STOPPED', 'COMPLETED']
 
 const STATUS_CLASS: Record<ExperimentStatus, string> = {
   ACTIVE: 'border-online text-online',
@@ -45,6 +53,52 @@ function DateTimeCell({ value }: { value: string }) {
   )
 }
 
+function ExperimentRowMenu({ canDelete, onDelete }: { canDelete: boolean; onDelete: () => void }) {
+  const [isOpen, setIsOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    function handlePointerDown(event: MouseEvent) {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) {
+        setIsOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', handlePointerDown)
+    return () => document.removeEventListener('mousedown', handlePointerDown)
+  }, [])
+
+  return (
+    <div className="relative" ref={menuRef}>
+      <button
+        type="button"
+        onClick={() => setIsOpen((open) => !open)}
+        aria-haspopup="menu"
+        aria-expanded={isOpen}
+        aria-label="Experiment options"
+        className="cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-text-muted hover:bg-surface-muted hover:text-text"
+      >
+        ⋮
+      </button>
+      {isOpen && (
+        <div className="absolute top-[calc(100%+0.3rem)] right-0 z-20 min-w-[140px] rounded-lg border border-border bg-surface p-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
+          <button
+            type="button"
+            disabled={!canDelete}
+            title={canDelete ? undefined : 'Stop the experiment before deleting it'}
+            onClick={() => {
+              setIsOpen(false)
+              onDelete()
+            }}
+            className="block w-full cursor-pointer rounded-md border-0 bg-transparent px-2 py-1 text-left text-[0.8rem] text-error hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-40"
+          >
+            Delete
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function ManageExperimentsPage() {
   const { setupId } = useParams<{ setupId: string }>()
   const deviceId = useMemo(() => (setupId ? deviceIdForSetup(setupId) : undefined), [setupId])
@@ -75,12 +129,31 @@ function ManageExperimentsPage() {
     },
   })
 
+  const pauseMutation = useMutation({
+    mutationFn: pauseExperiment,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['experiments'] })
+    },
+  })
+
   const stopMutation = useMutation({
     mutationFn: stopExperiment,
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['experiments'] })
     },
   })
+
+  const deleteMutation = useMutation({
+    mutationFn: deleteExperiment,
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['experiments'] })
+    },
+  })
+
+  function handleDelete(experimentId: string, name: string) {
+    if (!window.confirm(`Delete experiment "${name}"? This can't be undone.`)) return
+    deleteMutation.mutate(experimentId)
+  }
 
   const experiments = useMemo(
     () => (experimentsQuery.data ?? []).filter((experiment) => experiment.experiment_json.device_id === deviceId),
@@ -145,8 +218,12 @@ function ManageExperimentsPage() {
                         {(() => {
                           const isActivatingThis =
                             activateMutation.isPending && activateMutation.variables === experiment.experiment_id
+                          const isPausingThis =
+                            pauseMutation.isPending && pauseMutation.variables === experiment.experiment_id
                           const isStoppingThis =
                             stopMutation.isPending && stopMutation.variables === experiment.experiment_id
+                          const isPaused = experiment.status === 'PAUSED'
+                          const canPauseOrResume = experiment.status === 'ACTIVE' || isPaused
                           return (
                             <div className="flex flex-col gap-1">
                               <div className="flex gap-2">
@@ -154,24 +231,54 @@ function ManageExperimentsPage() {
                                   type="button"
                                   onClick={() => activateMutation.mutate(experiment.experiment_id)}
                                   disabled={experiment.status !== 'INACTIVE' || isActivatingThis}
-                                  className="cursor-pointer rounded-lg border border-border bg-accent px-[0.9rem] py-[0.35rem] text-[0.8rem] text-white disabled:cursor-not-allowed disabled:opacity-40"
+                                  className="cursor-pointer rounded-lg border border-online bg-online px-[0.9rem] py-[0.35rem] text-[0.8rem] text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                                 >
                                   {isActivatingThis ? 'Starting…' : 'Run'}
                                 </button>
                                 <button
                                   type="button"
+                                  onClick={() =>
+                                    isPaused
+                                      ? activateMutation.mutate(experiment.experiment_id)
+                                      : pauseMutation.mutate(experiment.experiment_id)
+                                  }
+                                  disabled={!canPauseOrResume || isPausingThis || isActivatingThis}
+                                  className={`cursor-pointer rounded-lg px-[0.9rem] py-[0.35rem] text-[0.8rem] text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40 ${
+                                    isPaused ? 'border border-[#2563EB] bg-[#2563EB]' : 'border border-warning bg-warning'
+                                  }`}
+                                >
+                                  {isPaused
+                                    ? isActivatingThis
+                                      ? 'Resuming…'
+                                      : 'Resume'
+                                    : isPausingThis
+                                      ? 'Pausing…'
+                                      : 'Pause'}
+                                </button>
+                                <button
+                                  type="button"
                                   onClick={() => stopMutation.mutate(experiment.experiment_id)}
                                   disabled={experiment.status !== 'ACTIVE' || isStoppingThis}
-                                  className="cursor-pointer rounded-lg border border-error bg-error px-[0.9rem] py-[0.35rem] text-[0.8rem] text-white disabled:cursor-not-allowed disabled:opacity-40"
+                                  className="cursor-pointer rounded-lg border border-error bg-error px-[0.9rem] py-[0.35rem] text-[0.8rem] text-white hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
                                 >
                                   {isStoppingThis ? 'Stopping…' : 'Stop'}
                                 </button>
+                                <ExperimentRowMenu
+                                  canDelete={DELETABLE_STATUSES.includes(experiment.status)}
+                                  onDelete={() => handleDelete(experiment.experiment_id, name)}
+                                />
                               </div>
                               {activateMutation.isError && activateMutation.variables === experiment.experiment_id && (
                                 <span className="text-[0.75rem] text-error">Failed to start — try again.</span>
                               )}
+                              {pauseMutation.isError && pauseMutation.variables === experiment.experiment_id && (
+                                <span className="text-[0.75rem] text-error">Failed to pause — try again.</span>
+                              )}
                               {stopMutation.isError && stopMutation.variables === experiment.experiment_id && (
                                 <span className="text-[0.75rem] text-error">Failed to stop — try again.</span>
+                              )}
+                              {deleteMutation.isError && deleteMutation.variables === experiment.experiment_id && (
+                                <span className="text-[0.75rem] text-error">Failed to delete — try again.</span>
                               )}
                             </div>
                           )
