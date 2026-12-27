@@ -28,9 +28,21 @@ function parseBackendDate(value: string): Date {
   return new Date(/[zZ]|[+-]\d{2}:\d{2}$/.test(value) ? value : `${value}Z`)
 }
 
-function formatDate(value: string): string {
+function DateTimeCell({ value }: { value: string }) {
   const date = parseBackendDate(value)
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
+  if (Number.isNaN(date.getTime())) return <>{value}</>
+
+  const dateLabel = date.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+  const weekdayLabel = date.toLocaleDateString(undefined, { weekday: 'long' })
+  const timeLabel = date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })
+
+  return (
+    <div className="leading-tight">
+      <div className="font-semibold text-text-muted">{dateLabel}</div>
+      <div className="text-[0.72rem] text-text-muted">{weekdayLabel}</div>
+      <div className="font-semibold text-accent">{timeLabel}</div>
+    </div>
+  )
 }
 
 function ManageExperimentsPage() {
@@ -102,7 +114,7 @@ function ManageExperimentsPage() {
             <table className="w-full border-collapse">
               <thead>
                 <tr>
-                  {['NAME', 'STATUS', 'START', 'END', 'PROCEDURE', 'CREATED', 'ACTIONS'].map((label) => (
+                  {['NAME', 'STATUS', 'START', 'END', 'PROCEDURE', 'ACTIONS'].map((label) => (
                     <th key={label} className={HEADER_CLASS}>
                       {label}
                     </th>
@@ -122,10 +134,13 @@ function ManageExperimentsPage() {
                           {experiment.status}
                         </span>
                       </td>
-                      <td className={CELL_CLASS}>{formatDate(start_time)}</td>
-                      <td className={CELL_CLASS}>{formatDate(end_time)}</td>
+                      <td className={CELL_CLASS}>
+                        <DateTimeCell value={start_time} />
+                      </td>
+                      <td className={CELL_CLASS}>
+                        <DateTimeCell value={end_time} />
+                      </td>
                       <td className={CELL_CLASS}>{procedureNameById.get(experiment.procedure_id) ?? experiment.procedure_id}</td>
-                      <td className={CELL_CLASS}>{formatDate(experiment.created_at)}</td>
                       <td className={CELL_CLASS}>
                         {(() => {
                           const isActivatingThis =
