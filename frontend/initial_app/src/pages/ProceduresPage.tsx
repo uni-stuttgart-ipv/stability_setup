@@ -20,10 +20,71 @@ function formatDate(value: string): string {
   return Number.isNaN(date.getTime()) ? value : date.toLocaleString()
 }
 
+const RELATIVE_UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ['year', 365 * 24 * 60 * 60],
+  ['month', 30 * 24 * 60 * 60],
+  ['week', 7 * 24 * 60 * 60],
+  ['day', 24 * 60 * 60],
+  ['hour', 60 * 60],
+  ['minute', 60],
+]
+
+const relativeTimeFormat = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
+
+function formatRelativeTime(date: Date): string {
+  const diffSeconds = (date.getTime() - Date.now()) / 1000
+  if (Math.abs(diffSeconds) < 60) return 'just now'
+
+  for (const [unit, secondsInUnit] of RELATIVE_UNITS) {
+    if (Math.abs(diffSeconds) >= secondsInUnit) {
+      return relativeTimeFormat.format(Math.round(diffSeconds / secondsInUnit), unit)
+    }
+  }
+  return relativeTimeFormat.format(Math.round(diffSeconds / 60), 'minute')
+}
+
+function RelativeTime({ value }: { value: string }) {
+  const date = parseBackendDate(value)
+  if (Number.isNaN(date.getTime())) return <>{value}</>
+
+  return (
+    <div className="group relative inline-block">
+      <span tabIndex={0} className="cursor-default outline-none">
+        {formatRelativeTime(date)}
+      </span>
+      <div
+        role="tooltip"
+        className="pointer-events-none absolute left-0 top-full z-20 mt-1 w-max rounded-lg border border-border bg-surface px-3 py-2 text-[0.8rem] text-text opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+      >
+        {formatDate(value)}
+      </div>
+    </div>
+  )
+}
+
+function DescriptionCell({ text }: { text: string | null }) {
+  if (!text) return <span className="text-text-muted">—</span>
+
+  return (
+    <div className="group relative">
+      <p tabIndex={0} className="line-clamp-2 cursor-default text-text-muted outline-none">
+        {text}
+      </p>
+      <div
+        role="tooltip"
+        className="pointer-events-none absolute left-0 top-full z-20 mt-1 w-max max-w-xs rounded-lg border border-border bg-surface px-3 py-2 text-[0.8rem] text-text opacity-0 shadow-lg transition-opacity group-hover:opacity-100 group-focus-within:opacity-100"
+      >
+        {text}
+      </div>
+    </div>
+  )
+}
+
 function ProceduresPage() {
   const queryClient = useQueryClient()
   const [isCreateOpen, setIsCreateOpen] = useState(false)
   const [editingProcedure, setEditingProcedure] = useState<Procedure | null>(null)
+  const [viewingProcedure, setViewingProcedure] = useState<Procedure | null>(null)
   const [deleteError, setDeleteError] = useState<string | null>(null)
 
   const proceduresQuery = useQuery({
@@ -96,7 +157,7 @@ function ProceduresPage() {
             <table className="w-full border-collapse">
               <thead>
                 <tr>
-                  {['NAME', 'DESCRIPTION', 'BLOCKS', 'DURATION', 'CREATED', 'ACTIONS'].map((label) => (
+                  {['NAME', 'DESCRIPTION', 'DURATION', 'CREATED', 'ACTIONS'].map((label) => (
                     <th key={label} className={HEADER_CLASS}>
                       {label}
                     </th>
@@ -110,16 +171,26 @@ function ProceduresPage() {
                   return (
                     <tr key={procedure.procedure_id}>
                       <td className={CELL_CLASS}>{procedure.name}</td>
-                      <td className={`${CELL_CLASS} max-w-[260px] text-text-muted`}>{procedure.description ?? '—'}</td>
-                      <td className={CELL_CLASS}>{procedure.procedure_json.blocks.length}</td>
+                      <td className={`${CELL_CLASS} max-w-[260px] text-text-muted`}>
+                        <DescriptionCell text={procedure.description} />
+                      </td>
                       <td className={CELL_CLASS}>{durationHours.toFixed(2)}h</td>
-                      <td className={CELL_CLASS}>{formatDate(procedure.created_at)}</td>
+                      <td className={CELL_CLASS}>
+                        <RelativeTime value={procedure.created_at} />
+                      </td>
                       <td className={CELL_CLASS}>
                         <div className="flex gap-2">
                           <button
                             type="button"
-                            onClick={() => setEditingProcedure(procedure)}
+                            onClick={() => setViewingProcedure(procedure)}
                             className="cursor-pointer rounded-lg border border-border bg-surface px-[0.9rem] py-[0.35rem] text-[0.8rem] text-text hover:bg-surface-muted"
+                          >
+                            View
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingProcedure(procedure)}
+                            className="cursor-pointer rounded-lg border border-[#2563EB] bg-[#2563EB] px-[0.9rem] py-[0.35rem] text-[0.8rem] text-white hover:opacity-90"
                           >
                             Edit
                           </button>
@@ -149,6 +220,14 @@ function ProceduresPage() {
         <CreateProcedureModal
           procedure={editingProcedure}
           onClose={() => setEditingProcedure(null)}
+          onSaved={refetchProcedures}
+        />
+      )}
+      {viewingProcedure && (
+        <CreateProcedureModal
+          procedure={viewingProcedure}
+          readOnly
+          onClose={() => setViewingProcedure(null)}
           onSaved={refetchProcedures}
         />
       )}
